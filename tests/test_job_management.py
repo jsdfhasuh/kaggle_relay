@@ -2,7 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from test_relay_api import (
-    auth_headers, make_settings, make_auth_config_settings, multi_key_auth_config, seed_job,
+    auth_headers, job_request_body, make_settings, make_auth_config_settings, multi_key_auth_config, seed_job,
 )
 from app.main import create_app, delete_job_files_and_record
 
@@ -85,20 +85,89 @@ def test_search_before_limit_and_delete_enforce_owner_and_key_permissions(tmp_pa
     app = create_app(make_auth_config_settings(tmp_path, config))
     with TestClient(app) as client:
         target = seed_job(app, "failed", kernel_ref="alice/Needle-Training")
-        app.state.db.update_job(target, relay_token_id="user-a", kaggle_key_id="ka", error="CUDA memory")
+        app.state.db.update_job(
+            target, relay_token_id="user-a", kaggle_key_id="ka", error="CUDA memory", display_name="复检 50%_A",
+        )
+        hidden_pending = seed_job(app, "receiving")
+        app.state.db.update_job(
+            hidden_pending, relay_token_id="peer", kaggle_key_id="kb", display_name="复检 50%_A",
+            scheduling_mode="dynamic", assignment_state="pending", eligible_accounts='{"ka":"alice"}',
+        )
+        wildcard_decoy = seed_job(app, "failed")
+        app.state.db.update_job(
+            wildcard_decoy, relay_token_id="user-a", kaggle_key_id="ka", display_name="复检 50xxA",
+        )
         for _ in range(3):
             newer = seed_job(app, "complete")
             app.state.db.update_job(newer, relay_token_id="user-a", kaggle_key_id="ka")
-        for term in ("needle", "CUDA", target):
+        for term in ("needle", "CUDA", target, "50%_a"):
             results = client.get("/v1/jobs", params={"q": term, "limit": 1, "status": "failed"},
                                  headers=auth_headers(token="user-a-token")).json()
             assert [j["job_id"] for j in results] == [target]
-        assert client.get("/v1/jobs", params={"q": "%"}, headers=auth_headers(token="user-a-token")).json() == []
+        for term in ("%", "_"):
+            assert [job["job_id"] for job in client.get(
+                "/v1/jobs", params={"q": term}, headers=auth_headers(token="user-a-token"),
+            ).json()] == [target]
+        for owner, token, expected in (
+            (None, "user-a-token", {target, wildcard_decoy}),
+            (None, "peer-token", {hidden_pending}),
+            ("user-a", "admin-token", {target, wildcard_decoy}),
+            ("peer", "admin-token", {hidden_pending}),
+        ):
+            params = {"q": "复检"}
+            if owner is not None:
+                params["owner"] = owner
+            jobs = client.get("/v1/jobs", params=params, headers=auth_headers(token=token)).json()
+            assert {job["job_id"] for job in jobs} == expected
+        assert client.get(f"/v1/jobs/{hidden_pending}", headers=auth_headers(token="user-a-token")).status_code == 404
         for token in ("peer-token", "user-b-token"):
             assert client.get("/v1/jobs", params={"q": "needle"}, headers=auth_headers(token=token)).json() == []
             assert client.delete(f"/v1/jobs/{target}", headers=auth_headers(token=token)).status_code == 404
         assert client.delete(f"/v1/jobs/{target}").status_code == 401
         assert client.delete(f"/v1/jobs/{target}", headers=auth_headers(token="user-a-token")).status_code == 204
+
+
+@pytest.mark.parametrize("supplied", [{}, {"display_name": ""}, {"display_name": " \t　 "}])
+def test_create_without_a_display_name_preserves_legacy_behavior(tmp_path, supplied):
+    app = create_app(make_settings(tmp_path))
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/jobs", headers=auth_headers(), json={**job_request_body(b"data", b"kernel"), **supplied},
+        )
+        assert response.status_code == 200
+        created = response.json()
+        detail = client.get(f"/v1/jobs/{created['job_id']}", headers=auth_headers()).json()
+        assert created["display_name"] is detail["display_name"] is None
+        assert created["kernel_ref"] == detail["kernel_ref"] == "demo/kernel"
+
+
+def test_display_name_is_preserved_by_creation_progress_and_search(tmp_path):
+    settings = make_settings(tmp_path)
+    name = 'N4 表面划痕 <A> & "B" / 50%_A ' + "复" * 210
+    request = job_request_body(b"data", b"kernel")
+    with TestClient(create_app(settings)) as client:
+        created = client.post(
+            "/v1/jobs", headers=auth_headers(), json={**request, "display_name": f"  {name}　"},
+        )
+        assert created.status_code == 200
+        record = created.json()
+        assert record["display_name"] == name
+        assert record["dataset_ref"] == request["dataset_ref"]
+        assert record["kernel_ref"] == request["kernel_ref"]
+        assert record["dataset_archive_sha256"] == request["dataset_archive_sha256"]
+
+    job_id = record["job_id"]
+    restarted = create_app(settings)
+    with TestClient(restarted) as client:
+        restarted.state.db.update_job(job_id, status="failed", progress=50)
+        detail = client.get(f"/v1/jobs/{job_id}", headers=auth_headers()).json()
+        assert detail["display_name"] == name
+        assert detail["status"] == "failed"
+        assert detail["progress"] == 50
+        assert [job["job_id"] for job in client.get(
+            "/v1/jobs", params={"q": "划痕", "limit": 1}, headers=auth_headers(),
+        ).json()] == [job_id]
+        assert client.get("/v1/jobs", params={"q": name}, headers=auth_headers()).status_code == 422
 
 
 def test_summary_counts_all_jobs_beyond_list_limit_and_separates_queue(tmp_path):

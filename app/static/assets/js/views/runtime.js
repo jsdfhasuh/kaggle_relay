@@ -222,7 +222,8 @@ export function createRuntimeView(deps = {}) {
         const stop = stopDetails(job);
         const recheckOrQueue = datasetRecheckText(job) || job.queue_reason || "";
         const isSelected = state.drawerOpen && job.job_id === state.selectedJobId;
-        const name = job.kernel_ref?.split("/").pop() || "未命名训练任务";
+        const name = job.display_name || job.kernel_ref?.split("/").pop() || "未命名训练任务";
+        const taskTitle = job.display_name ? [name, job.kernel_ref].filter(Boolean).join("\n") : job.kernel_ref;
 
         const secondaryNotes = [];
         if (stop) {
@@ -264,7 +265,7 @@ export function createRuntimeView(deps = {}) {
             <td class="col-task">
               <div class="task-title-row">
                 <button class="task-name" type="button" data-job-detail="${jobId}" aria-haspopup="dialog"
-                  aria-controls="jobDrawer" aria-expanded="${isSelected}" title="${escapeHtml(job.kernel_ref)}">${escapeHtml(name)}</button>
+                  aria-controls="jobDrawer" aria-expanded="${isSelected}" title="${escapeHtml(taskTitle)}">${escapeHtml(name)}</button>
                 ${index === 0 ? '<span class="tag ok">最新</span>' : ""}
               </div>
               <div class="task-sub">
@@ -327,7 +328,7 @@ export function createRuntimeView(deps = {}) {
 
     const meta = statusMeta(job.status);
     const progress = jobProgress(job);
-    const name = job.kernel_ref?.split("/").pop() || "训练任务详情";
+    const name = job.display_name || job.kernel_ref?.split("/").pop() || "训练任务详情";
     const jobId = escapeHtml(job.job_id);
 
     const titleEl = qs("drawerTitle");
@@ -405,6 +406,10 @@ export function createRuntimeView(deps = {}) {
           <div class="info-item">
             <div class="info-label">数据集</div>
             <div class="info-value">${escapeHtml(job.dataset_ref || "-")}</div>
+          </div>
+          <div class="info-item">
+            <div class="info-label">Kaggle Notebook</div>
+            <div class="info-value">${escapeHtml(job.kernel_ref || "-")}</div>
           </div>
           <div class="info-item">
             <div class="info-label">创建时间</div>
@@ -713,7 +718,7 @@ export function createRuntimeView(deps = {}) {
     try {
       const ok = await confirmFn({
         title: `删除${statusLabel(job.status)}任务？`,
-        description: `将永久移除「${job.kernel_ref || "未命名训练任务"}」（任务 ID：${jobId}）在 Relay 中的记录、日志及本地产物，Kaggle 云端内容不受影响。`,
+        description: `将永久移除「${job.display_name || job.kernel_ref || "未命名训练任务"}」（任务 ID：${jobId}）在 Relay 中的记录、日志及本地产物，Kaggle 云端内容不受影响。`,
         confirmText: "确认删除",
         danger: true,
         signal: confirmation.signal,

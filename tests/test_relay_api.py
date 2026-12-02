@@ -451,7 +451,7 @@ def test_create_job_rejects_partial_patchcore_identity_without_side_effects(
     assert list(app.state.settings.jobs_dir.iterdir()) == []
 
 
-def test_relay_db_migrates_legacy_jobs_table_for_patchcore_identity(tmp_path):
+def test_relay_db_migrates_legacy_jobs_table_for_patchcore_identity_and_display_name(tmp_path):
     db_path = tmp_path / "relay.db"
     with sqlite3.connect(db_path) as conn:
         conn.executescript(
@@ -509,12 +509,13 @@ def test_relay_db_migrates_legacy_jobs_table_for_patchcore_identity(tmp_path):
         "run_id",
         "run_identity_sha256",
     }
-    assert identity_fields | {"artifact_contract"} <= columns
+    assert identity_fields | {"artifact_contract", "display_name"} <= columns
     legacy_job = db.get_job("legacy-job")
     assert legacy_job is not None
     for field in identity_fields:
         assert legacy_job[field] == ""
     assert legacy_job["artifact_contract"] == "yolo"
+    assert legacy_job["display_name"] is None
 
     identity = {
         "dataset_id": "d" * 64,
@@ -527,6 +528,7 @@ def test_relay_db_migrates_legacy_jobs_table_for_patchcore_identity(tmp_path):
             "job_id": "new-job",
             "dataset_ref": "demo/data",
             "kernel_ref": "demo/kernel",
+            "display_name": "N4 表面划痕",
             "dataset_archive_sha256": "a" * 64,
             "kernel_archive_sha256": "b" * 64,
             "dataset_size": 1,
@@ -535,11 +537,16 @@ def test_relay_db_migrates_legacy_jobs_table_for_patchcore_identity(tmp_path):
             **identity,
         }
     )
-    migrated_job = db.get_job("new-job")
+    db.update_job("new-job", status="failed", progress=50)
+    restarted = RelayDb(db_path)
+    migrated_job = restarted.get_job("new-job")
     assert migrated_job is not None
     for field, value in identity.items():
         assert migrated_job[field] == value
     assert migrated_job["artifact_contract"] == "patchcore"
+    assert migrated_job["display_name"] == "N4 表面划痕"
+    assert migrated_job["status"] == "failed"
+    assert restarted.get_job("legacy-job") == legacy_job
 
 
 def test_relay_db_backfills_existing_patchcore_artifact_contract(tmp_path):

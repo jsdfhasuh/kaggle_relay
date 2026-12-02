@@ -1,6 +1,6 @@
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 JobStatus = Literal[
@@ -24,6 +24,7 @@ class CreateJobRequest(BaseModel):
     scheduling_mode: Literal["fixed", "dynamic"] = "fixed"
     dataset_ref: str
     kernel_ref: str
+    display_name: str | None = None
     dataset_archive_sha256: str = Field(min_length=64, max_length=64)
     kernel_archive_sha256: str = Field(min_length=64, max_length=64)
     dataset_size: int = Field(ge=0)
@@ -36,6 +37,11 @@ class CreateJobRequest(BaseModel):
     run_id: str = ""
     run_identity_sha256: str = ""
     artifact_contract: Literal["", "yolo", "patchcore", "patchcore_dinov2_v3", "patchcore_dinov2_251_onnx_v1", "patchcore_dinov2_251_onnx_v2"] = ""
+
+    @field_validator("display_name")
+    @classmethod
+    def normalize_display_name(cls, value: str | None) -> str | None:
+        return (value or "").strip() or None
 
     @model_validator(mode="after")
     def validate_frozen_identity(self):
@@ -78,6 +84,7 @@ class JobResponse(BaseModel):
     eligible_accounts: dict[str, str] = Field(default_factory=dict)
     dataset_ref: str
     kernel_ref: str
+    display_name: str | None = None
     status: JobStatus
     queue_reason: str = ""
     upload_expires_at: Optional[float] = None

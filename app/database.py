@@ -30,6 +30,7 @@ class RelayDb:
                     job_id TEXT PRIMARY KEY,
                     dataset_ref TEXT NOT NULL,
                     kernel_ref TEXT NOT NULL,
+                    display_name TEXT,
                     dataset_archive_sha256 TEXT NOT NULL,
                     kernel_archive_sha256 TEXT NOT NULL,
                     dataset_size INTEGER NOT NULL,
@@ -95,6 +96,7 @@ class RelayDb:
                 );
                 """
             )
+            self._ensure_column(conn, "jobs", "display_name", "TEXT")
             self._ensure_column(conn, "jobs", "callback_token_sha256", "TEXT NOT NULL DEFAULT ''")
             self._ensure_column(conn, "jobs", "stop_details", "TEXT NOT NULL DEFAULT '{}'")
             self._ensure_column(conn, "jobs", "dataset_recheck_state", "TEXT NOT NULL DEFAULT ''")
@@ -225,6 +227,7 @@ class RelayDb:
         stamp = now_ts()
         payload = {
             **values,
+            "display_name": values.get("display_name"),
             "status": "receiving",
             "progress": 0,
             "dataset_status": "",
@@ -270,7 +273,7 @@ class RelayDb:
             conn.execute(
                 """
                 INSERT INTO jobs (
-                    job_id, dataset_ref, kernel_ref,
+                    job_id, dataset_ref, kernel_ref, display_name,
                     dataset_archive_sha256, kernel_archive_sha256,
                     dataset_size, kernel_size, chunk_size,
                     status, progress, dataset_status, kernel_status,
@@ -283,7 +286,7 @@ class RelayDb:
                     created_at, updated_at, completed_at, upload_activity_at, reserved_bytes,
                     scheduling_mode, assignment_state, eligible_accounts, callback_kernel_ref
                 ) VALUES (
-                    :job_id, :dataset_ref, :kernel_ref,
+                    :job_id, :dataset_ref, :kernel_ref, :display_name,
                     :dataset_archive_sha256, :kernel_archive_sha256,
                     :dataset_size, :kernel_size, :chunk_size,
                     :status, :progress, :dataset_status, :kernel_status,
@@ -360,12 +363,13 @@ class RelayDb:
             conditions, params = self._job_visibility_conditions(
                 kaggle_key_ids, relay_token_id, include_unowned,
             )
-            if search.strip():
+            query = search.strip()
+            if query:
+                fields = ("job_id", "dataset_ref", "kernel_ref", "display_name", "kaggle_key_id", "error")
                 conditions.append("(" + " OR ".join(
-                    f"instr(lower({field}), lower(?)) > 0"
-                    for field in ("job_id", "dataset_ref", "kernel_ref", "kaggle_key_id", "error")
+                    f"instr(lower({field}), lower(?)) > 0" for field in fields
                 ) + ")")
-                params.extend([search.strip()] * 5)
+                params.extend([query] * len(fields))
             if statuses is not None:
                 if not statuses:
                     return []

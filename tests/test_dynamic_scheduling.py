@@ -111,6 +111,7 @@ def test_upload_then_dispatch_to_idle_account_preserves_frozen_identity(tmp_path
     identity = dict(dataset_id="dataset", identity_sha256="a" * 64, run_id="run", run_identity_sha256="b" * 64)
     payload = job_request_body(dataset, kernel, dataset_ref="user0/data", kernel_ref="user0/kernel", identity=identity)
     payload["scheduling_mode"] = "dynamic"
+    payload["display_name"] = "动态账号 / 划痕"
     payload["callback_token_sha256"] = hashlib.sha256(b"test-callback").hexdigest()
     response = client.post("/v1/jobs", headers=auth_headers(token="fake-relay-token-0"), json=payload)
     assert response.status_code == 200
@@ -126,7 +127,7 @@ def test_upload_then_dispatch_to_idle_account_preserves_frozen_identity(tmp_path
     assert current["assignment_state"] == "bound" and current["kaggle_key_id"] == "key1"
     assert client.get(f"/v1/jobs/{job['job_id']}", headers=auth_headers(token="fake-relay-token-1")).status_code == 404
     assert current["dataset_ref"] == "user1/data" and current["kernel_ref"] == "user1/kernel"
-    for field in [*identity, "dataset_archive_sha256", "kernel_archive_sha256"]:
+    for field in [*identity, "dataset_archive_sha256", "kernel_archive_sha256", "display_name"]:
         assert current[field] == payload[field]
     extracted = app.state.settings.jobs_dir / job["job_id"] / "extracted"
     validate_payloads(extracted / "dataset", extracted / "kernel", current["dataset_ref"], current["kernel_ref"],
@@ -142,6 +143,7 @@ def test_upload_then_dispatch_to_idle_account_preserves_frozen_identity(tmp_path
     result = client.post("/v1/jobs/by-kernel/progress", headers=auth_headers(token="test-callback"), json=callback)
     assert result.status_code == 200 and result.json()["job_id"] == job["job_id"]
     assert result.json()["kernel_ref"] == "user1/kernel"
+    assert result.json()["display_name"] == payload["display_name"]
     current = client.get(f"/v1/jobs/{job['job_id']}", headers=auth_headers(token="fake-relay-token-0")).json()
     assert json.loads(current["kernel_status"])["kernel_ref"] == "user1/kernel"
     # Authentication continues to use the original alias on subsequent callbacks.

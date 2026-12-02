@@ -222,4 +222,52 @@ module.exports = ({ test, assert, importJs, createFakeDom }) => {
       dom.restore();
     }
   });
+
+  test("same display names stay literal in the task table, detail and selected deletion", async () => {
+    const { createRuntimeView } = await importJs("views/runtime.js");
+    const dom = installDrawerDom(createFakeDom);
+    const name = 'N4 表面划痕 <A> & "B"';
+    const jobs = [{ ...failedA, display_name: name }, { ...failedB, display_name: name }];
+    const requests = jobRequests(assert, jobs);
+    const deletions = [];
+    const searchUrls = [];
+    let confirmation;
+    const view = createRuntimeView({
+      api: async (url, options) => {
+        if (options?.method === "DELETE") {
+          deletions.push(url);
+          jobs.splice(jobs.findIndex((job) => url.endsWith(job.job_id)), 1);
+          return;
+        }
+        if (url.startsWith("/v1/jobs?")) searchUrls.push(url);
+        return requests.api(url);
+      },
+      confirm: async (options) => { confirmation = options; return true; },
+      toast: () => {},
+    });
+    try {
+      dom.qs("jobSearch").value = "划痕";
+      await view.loadJobs();
+      assert.equal(new URL(searchUrls[0], "https://relay.example").searchParams.get("q"), "划痕");
+      const rows = dom.qs("jobsBody").innerHTML;
+      assert.equal((rows.match(/>N4 表面划痕 &lt;A&gt; &amp; &quot;B&quot;<\/button>/g) || []).length, 2);
+      assert.doesNotMatch(rows, /<A>/);
+
+      const detail = requests.expect(jobs[1]);
+      const opening = view.loadJobDetail(failedB.job_id);
+      await detail.requested;
+      detail.respond();
+      await opening;
+      assert.equal(dom.qs("drawerTitle").textContent, name);
+      assert.match(dom.qs("drawerBody").innerHTML, /owner\/same-notebook/);
+      await view.deleteJob(failedB.job_id);
+      assert.ok(confirmation.description.includes(name));
+      assert.ok(confirmation.description.includes(failedB.job_id));
+      assert.ok(!confirmation.description.includes(failedA.job_id));
+      assert.deepEqual(deletions, [`/v1/jobs/${failedB.job_id}`]);
+      assert.deepEqual(view.state.jobsCache.map((job) => job.job_id), [failedA.job_id]);
+    } finally {
+      dom.restore();
+    }
+  });
 };
