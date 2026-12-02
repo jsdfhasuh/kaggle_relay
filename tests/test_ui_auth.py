@@ -669,3 +669,28 @@ def test_non_admin_cannot_add_auth_config_entries(tmp_path):
     assert add_key.status_code == 403
     assert update_key.status_code == 403
     assert add_token.status_code == 403
+
+
+
+def test_static_assets_are_served_without_exposing_html_shells(tmp_path):
+    app = create_app(make_settings(tmp_path))
+    with TestClient(app) as client:
+        for asset in (
+            "/static/css/tokens.css",
+            "/static/css/app.css",
+            "/static/js/main.js",
+            "/static/js/login.js",
+            "/static/js/format.js",
+            "/static/js/domain.js",
+            "/static/js/api.js",
+            "/static/js/ui.js",
+            "/static/js/views/runtime.js",
+            "/static/js/views/accounts.js",
+            "/static/js/views/users.js",
+        ):
+            res = client.get(asset)
+            assert res.status_code == 200, asset
+
+        for blocked in ("/static/index.html", "/static/login.html", "/static/package.json"):
+            res = client.get(blocked)
+            assert res.status_code == 404, blocked

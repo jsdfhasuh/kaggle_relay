@@ -20,6 +20,7 @@ from typing import Literal, get_args
 import aiofiles
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.archive import (
     ArchiveError,
@@ -1652,6 +1653,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     def static_file(name: str) -> Path:
         return Path(__file__).parent / "static" / name
+
+    app.mount(
+        "/static",
+        StaticFiles(directory=static_file("assets"), check_dir=False),
+        name="static",
+    )
 
     def ui_response(
         request: Request,
